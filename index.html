@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La Veille</title>
+<meta name="description" content="Préparez votre journée la veille, suivez vos tâches et consultez votre historique.">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="La Veille">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+<script>
+// Applique le thème avant le premier affichage
+try {
+  var m = JSON.parse(localStorage.getItem('laveille-v1')).set.prefs.mode;
+  if (m === 'light' || m === 'dark') document.documentElement.dataset.theme = m;
+} catch (e) {}
+</script>
+</head>
+<body>
+<div class="warning" id="storageWarn" role="alert" hidden></div>
+<main id="view"></main>
+<button class="fab" id="fab" type="button" aria-label="Ajouter une tâche">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+<nav id="nav" aria-label="Sections">
+  <button type="button" data-tab="day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></svg>Journée</button>
+  <button type="button" data-tab="cal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>Calendrier</button>
+  <button type="button" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-10"/></svg>Bilan</button>
+  <button type="button" data-tab="set"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></svg>Réglages</button>
+</nav>
+<dialog id="editor" aria-labelledby="edDate"></dialog>
+<dialog id="sheet"></dialog>
+<noscript><p style="padding:24px">La Veille a besoin de JavaScript pour fonctionner.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>
