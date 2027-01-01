@@ -318,7 +318,7 @@ function viewSet() {
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
   $('#fab').hidden = !(tab === 'day' || (tab === 'cal' && !searching));
-  $('#view').className = tab;
+  $('#view').dataset.view = tab;
   $('#view').innerHTML = ({day:viewDay, cal:viewCal, plan:viewPlan, stats:viewStats, set:viewSet})[tab]();
 }
 

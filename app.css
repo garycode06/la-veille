@@ -142,11 +142,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #sheet .stack,#reuse .stack{margin-top:16px}
 
 /* En-tête fixe de la journée */
-#view.day{padding-top:0}
+#view[data-view="day"]{padding-top:0}
 .top{position:sticky;top:0;z-index:2;background:var(--bg);padding:calc(20px + env(safe-area-inset-top,0px)) 0 14px;border-bottom:1px solid var(--line)}
 .top .seg{margin-top:14px}
 .top .summary{margin-top:16px}
-.day .list{margin-top:0}
+[data-view="day"] .list{margin-top:0}
 @media (max-height:600px){.top{position:static}}
 
 /* Planifier et réutilisation */
@@ -164,3 +164,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(164px + env(safe-area-inset-bottom,0px));max-width:528px;margin:0 auto;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;border-radius:16px;background:var(--fg);color:var(--bg);font-size:13px;font-weight:700}
 .toast button{flex:none;min-height:36px;color:inherit;font-weight:800;text-decoration:underline}
 .toast button:focus-visible{outline-color:var(--bg)}
+
+/* Petits écrans et grand texte */
+.calhead{flex-wrap:wrap}
+.calhead .icons{margin-left:auto}
+.seg{grid-auto-columns:minmax(max-content,1fr)}
+.period h2{font-size:17px}
+@media (max-width:340px){nav button{font-size:10px}}
+.seg button{padding:0 8px;white-space:nowrap}
