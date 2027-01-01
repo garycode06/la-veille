@@ -38,6 +38,12 @@ const cleanDays = days => Object.fromEntries(Object.entries(days || {}).filter((
   date:k, tasks:(Array.isArray(v.tasks) ? v.tasks : []).filter(Boolean).map(cleanTask),
   note:String(v.note || '').slice(0,2000), rating:num(v.rating,0,0,5)
 }]));
+const planOf = t => ({
+  title:String(t.title || 'Sans titre').slice(0,120), dur:Math.round(num(t.dur,30,5,720)),
+  cat:String(t.cat || ''), fixed:isTime(t.fixed) ? t.fixed : '', prio:!!t.prio
+});
+const cleanModels = m => (Array.isArray(m) ? m : []).filter(x => x && x.name && Array.isArray(x.tasks))
+  .map(x => ({id:String(x.id || uid()), name:String(x.name).slice(0,40), tasks:x.tasks.filter(Boolean).map(planOf)}));
 function cleanSet(s) {
   s = s || {};
   const p = Object.assign({}, DEF_PREFS, s.prefs);
@@ -49,6 +55,7 @@ function cleanSet(s) {
   return {
     start:isTime(s.start) ? s.start : '07:00', end:isTime(s.end) ? s.end : '22:00',
     cats: cats.length ? cats : DEF_CATS.map(c => ({...c})), routines,
+    models: cleanModels(s.models),
     prefs: {
       name:String(p.name || '').slice(0,30),
       mode:['auto','light','dark'].includes(p.mode) ? p.mode : 'auto',
@@ -75,6 +82,7 @@ function load() {
   }
 }
 function save() {
+  hideToast();
   try { localStorage.setItem(STORE, JSON.stringify({days,set})); warn(''); }
   catch (e) { warn('Enregistrement impossible : le stockage est plein ou bloqué.'); }
 }
@@ -177,6 +185,8 @@ function dayContent(k) {
   if (rout.length) buttons.push(`<button type="button" class="btn ghost" data-act="routines">Ajouter mes routines (${rout.length})</button>`);
   if (left.length) buttons.push(`<button type="button" class="btn ghost" data-act="pull">Reprendre ${left.length} tâche(s) non faite(s) du ${fmt(prev,{weekday:'long'})}</button>`);
   if (k <= t0 && open) buttons.push(`<button type="button" class="btn ghost" data-act="carry">Reporter ${open} tâche(s) à ${k === t0 ? 'demain' : "aujourd'hui"}</button>`);
+  if (f.list.length) buttons.push(`<button type="button" class="btn" data-act="reuse" data-k="${k}">Réutiliser cette journée</button>`);
+  else if (!past && sources(k).length) buttons.push(`<button type="button" class="btn" data-act="fill" data-k="${k}">Remplir avec un modèle ou un autre jour</button>`);
   if (buttons.length) h += `<div class="stack">${buttons.join('')}</div>`;
 
   if (k <= t0 && set.prefs.journal) {
@@ -191,13 +201,13 @@ function dayContent(k) {
 function viewDay() {
   const t0 = today(), f = figures(sel), name = set.prefs.name;
   const rel = sel === t0 ? "Aujourd'hui" : sel === shift(t0,1) ? 'Demain' : sel === shift(t0,-1) ? 'Hier' : sel < t0 ? 'Journée passée' : 'À venir';
-  return `<div class="head">
+  return `<div class="top"><div class="head">
       <div><div class="kicker">${name ? esc(name)+' · ' : ''}${rel} · ${fmt(sel,{month:'long'})}</div><h1 class="big">${fmt(sel,{weekday:'long',day:'numeric'})}</h1></div>
       ${iconBtn('theme','Changer de thème','theme')}
     </div>
     <div class="seg">${[[-1,'Hier'],[0,"Aujourd'hui"],[1,'Demain']].map(([n,l]) => `<button type="button" data-act="go" data-k="${shift(t0,n)}" aria-pressed="${sel === shift(t0,n)}">${l}</button>`).join('')}</div>
     <div class="summary"><div><span><b>${span(f.total)}</b> planifiées · ${f.done}/${f.list.length} faites</span><span>${f.free >= 0 ? span(f.free)+' libres' : span(-f.free)+' en trop'}</span></div>
-      <div class="track"><i style="width:${Math.min(100, f.total/f.room*100)}%"></i></div></div>
+      <div class="track"><i style="width:${Math.min(100, f.total/f.room*100)}%"></i></div></div></div>
     ${dayContent(sel)}`;
 }
 
@@ -308,7 +318,8 @@ function viewSet() {
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
   $('#fab').hidden = !(tab === 'day' || (tab === 'cal' && !searching));
-  $('#view').innerHTML = ({day:viewDay, cal:viewCal, stats:viewStats, set:viewSet})[tab]();
+  $('#view').className = tab;
+  $('#view').innerHTML = ({day:viewDay, cal:viewCal, plan:viewPlan, stats:viewStats, set:viewSet})[tab]();
 }
 
 /* ---------- formulaire de tâche ---------- */
@@ -422,6 +433,222 @@ sheet.addEventListener('click', e => {
   save(); sheet.close(); render();
 });
 
+/* ---------- planifier : semaine, mois, modèles ---------- */
+let planMode = 'week', planRef = '', armedModel = '';
+const weekStartOf = k => shift(k, -((parse(k).getDay()-set.prefs.weekStart+7)%7));
+const monthDates = m => {
+  const first = parse(m+'-01'), n = new Date(first.getFullYear(), first.getMonth()+1, 0).getDate();
+  return Array.from({length:n}, (_,i) => m+'-'+pad(i+1));
+};
+const addMonths = (m,n) => { const d = parse(m+'-01'); d.setMonth(d.getMonth()+n); return key(d).slice(0,7); };
+const range7 = start => Array.from({length:7}, (_,i) => shift(start,i));
+const between = (a,b) => { const out = []; for (let k = a; k <= b; k = shift(k,1)) out.push(k); return out; };
+const short = k => fmt(k,{day:'numeric',month:'short'});
+const monthName = m => fmt(m+'-01',{month:'long'});
+const dayPlan = k => active(k).map(planOf);
+const describe = list => `${list.length} tâche${list.length > 1 ? 's' : ''} · ${span(list.reduce((n,t) => n+t.dur, 0))}`;
+// Jours contenant des tâches, les plus proches d'aujourd'hui en premier
+function sources(except) {
+  const now = parse(today());
+  const list = Object.keys(days).filter(k => k !== except && active(k).length)
+    .sort((a,b) => Math.abs(parse(a)-now)-Math.abs(parse(b)-now)).slice(0,20)
+    .map(k => ({k, label:fmt(k,{weekday:'long',day:'numeric',month:'long'}), tasks:dayPlan(k)}));
+  return set.models.filter(m => m.tasks.length).map(m => ({model:m.id, label:m.name, tasks:m.tasks})).concat(list);
+}
+
+function viewPlan() {
+  const week = planMode === 'week', m = planRef.slice(0,7), start = weekStartOf(planRef);
+  const dates = week ? range7(start) : monthDates(m);
+  const all = dates.flatMap(active);
+  const title = week ? `${short(start)} – ${short(shift(start,6))}` : fmt(m+'-01',{month:'long',year:'numeric'});
+  let body = '';
+  if (week) {
+    body = dates.map(k => {
+      const l = active(k), past = k < today();
+      const action = l.length ? `<button type="button" class="small-btn" data-act="reuse" data-k="${k}">Copier</button>`
+        : (!past && sources(k).length ? `<button type="button" class="small-btn" data-act="fill" data-k="${k}">Remplir</button>` : '');
+      return `<div class="wrow ${k === today() ? 'now' : ''}"><button type="button" class="open" data-act="popen" data-k="${k}"><span class="title">${fmt(k,{weekday:'long',day:'numeric'})}</span><span class="meta">${l.length ? describe(l)+' · '+l.filter(t => t.done).length+' faite(s)' : 'Rien de prévu'}</span></button>${action}</div>`;
+    }).join('');
+  } else {
+    for (let w = weekStartOf(m+'-01'); w <= dates[dates.length-1]; w = shift(w,7)) {
+      const inMonth = range7(w).filter(k => k.startsWith(m)), l = inMonth.flatMap(active);
+      const filled = inMonth.filter(k => active(k).length).length;
+      body += `<div class="wrow"><button type="button" class="open" data-act="pweek" data-k="${inMonth[0]}"><span class="title">Du ${short(inMonth[0])} au ${short(inMonth[inMonth.length-1])}</span><span class="meta">${l.length ? describe(l)+' · '+filled+'/'+inMonth.length+' jours remplis' : 'Rien de prévu'}</span></button></div>`;
+    }
+  }
+  const buttons = [];
+  if (week && all.length) buttons.push('<button type="button" class="btn solid" data-act="weekrepeat">Répéter cette semaine</button>');
+  if (!week && all.length) buttons.push(`<button type="button" class="btn solid" data-act="monthrepeat">Reconduire ${monthName(m)} sur ${monthName(addMonths(m,1))}</button>`);
+  if (sources('').length) buttons.push('<button type="button" class="btn" data-act="bulk">Remplir plusieurs jours</button>');
+  const models = set.models.length
+    ? set.models.map(x => `<div class="wrow"><span class="open" style="padding-top:12px"><span class="title">${esc(x.name)}</span><span class="meta">${describe(x.tasks)}</span></span>
+        <button type="button" class="small-btn" data-act="usemodel" data-id="${esc(x.id)}">Utiliser</button>
+        <button type="button" class="small-btn" data-act="delmodel" data-id="${esc(x.id)}">${armedModel === x.id ? 'Confirmer' : 'Retirer'}</button></div>`).join('')
+    : '<p class="note">Aucun modèle. Sur une journée, touchez « Réutiliser cette journée » puis « Enregistrer comme modèle ».</p>';
+  return `<h1>Planifier</h1>
+    <div class="seg">${[['week','Semaine'],['month','Mois']].map(([v,l]) => `<button type="button" data-act="pmode" data-v="${v}" aria-pressed="${planMode === v}">${l}</button>`).join('')}</div>
+    <div class="period">${iconBtn('pprev', week ? 'Semaine précédente' : 'Mois précédent','left')}<h2>${title}</h2>${iconBtn('pnext', week ? 'Semaine suivante' : 'Mois suivant','right')}</div>
+    <p class="note" style="text-align:center;margin-top:6px">${all.length ? describe(all) : 'Rien de prévu'}</p>
+    <div class="list">${body}</div>
+    ${buttons.length ? `<div class="stack">${buttons.join('')}</div>` : ''}
+    <div class="section"><h2>Mes modèles</h2>${models}</div>`;
+}
+
+/* ---------- copier ---------- */
+let undoData = null, toastTimer = 0;
+function hideToast() { undoData = null; clearTimeout(toastTimer); $('#toast').hidden = true; }
+function toast(msg, before) {
+  undoData = before || null;
+  $('#toastMsg').textContent = msg; $('#undo').hidden = !before; $('#toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, before ? 10000 : 5000);
+}
+$('#undo').addEventListener('click', () => {
+  const before = undoData; if (!before) return;
+  Object.entries(before).forEach(([k,v]) => { if (v === null) delete days[k]; else days[k] = JSON.parse(v); });
+  save(); toast('Copie annulée.'); render();
+});
+
+// pairs : [[date, tâches]]. Les jours passés ne sont jamais modifiés.
+function applyPlan(pairs, replace) {
+  const before = {}; let added = 0, count = 0;
+  const sig = t => t.title+'|'+t.fixed;
+  pairs.forEach(([k,tasks]) => {
+    if (k < today() || !tasks.length) return;
+    const prev = days[k] ? JSON.stringify(days[k]) : null;
+    const d = editDay(k);
+    let removed = 0;
+    if (replace) {
+      const keep = d.tasks.filter(t => t.done || t.moved || spent(t));
+      removed = d.tasks.length-keep.length; d.tasks = keep;
+    }
+    const have = new Set(active(k).map(sig));
+    const fresh = tasks.filter(t => !have.has(sig(t)));
+    fresh.forEach(t => addTask(k,t));
+    if (fresh.length || removed) { before[k] = prev; added += fresh.length; count++; }
+    else if (prev === null) delete days[k];
+  });
+  if (!count) return toast('Rien à ajouter sur ces jours.');
+  save();
+  toast(`${added} tâche(s) ajoutée(s) sur ${count} jour(s).`, before);
+}
+
+// Chaque jour du mois suivant reprend le même jour de la semaine (1er lundi, 2e lundi...)
+function repeatMonth(m) {
+  const source = monthDates(m), nth = k => Math.floor((parse(k).getDate()-1)/7);
+  applyPlan(monthDates(addMonths(m,1)).map(k => {
+    const same = source.filter(s => parse(s).getDay() === parse(k).getDay());
+    return [k, dayPlan(same[nth(k)] || same[same.length-1])];
+  }), false);
+}
+
+const reuse = $('#reuse');
+let R = null;
+function openReuse(state) { R = {replace:false, ...state}; hideToast(); drawReuse(); if (!reuse.open) reuse.showModal(); reuse.scrollTop = 0; }
+function openTarget(source, from) {
+  openReuse({step:'target', source, from, targets:new Set(), quick:'', weekdays:new Set([0,1,2,3,4,5,6]), month:today().slice(0,7)});
+}
+function weekOptions(start) {
+  const base = [shift(start,7), weekStartOf(today())].sort()[1];
+  const m = base.slice(0,7), next = addMonths(m,1);
+  return [
+    ['Une semaine', base, shift(base,6)],
+    ['Quatre semaines', base, shift(base,27)],
+    [`Jusqu'à la fin de ${monthName(m)}`, base, monthDates(m).pop()],
+    [`Tout le mois de ${monthName(next)}`, next+'-01', monthDates(next).pop()]
+  ];
+}
+function quickRange(name) {
+  const t = today(), w = weekStartOf(t), m = t.slice(0,7);
+  if (name === 'week') return range7(w);
+  if (name === 'nextweek') return range7(shift(w,7));
+  if (name === 'month') return monthDates(m);
+  return monthDates(addMonths(m,1));
+}
+function fillQuick() {
+  R.targets = new Set(quickRange(R.quick).filter(k => k >= today() && k !== R.from && R.weekdays.has(parse(k).getDay())));
+}
+const replaceToggle = () => `<label class="toggle">Remplacer les tâches non faites<input type="checkbox" id="replace" ${R.replace ? 'checked' : ''}></label>`;
+
+function drawReuse() {
+  const head = t => `<div class="head"><h2>${t}</h2>${iconBtn('close','Fermer','close')}</div>`;
+  const long = k => fmt(k,{weekday:'long',day:'numeric',month:'long'});
+  let h = '';
+  if (R.step === 'menu') {
+    h = `${head(long(R.from))}<p class="note">${describe(active(R.from))}</p>
+      <div class="stack"><button type="button" class="btn solid" data-do="copy">Copier vers d'autres jours</button>
+      <button type="button" class="btn" data-do="name">Enregistrer comme modèle</button></div>`;
+  }
+  if (R.step === 'name') {
+    h = `${head('Nouveau modèle')}<label class="field"><span class="label">Nom du modèle</span><input type="text" id="modelName" maxlength="40" placeholder="Ex. Journée de travail"></label>
+      <div class="stack"><button type="button" class="btn solid" data-do="savemodel">Enregistrer</button></div>`;
+  }
+  if (R.step === 'source') {
+    h = `${head(R.into ? 'Remplir '+long(R.into) : "Qu'est-ce qu'on copie ?")}<div class="stack">${sources(R.into).map((s,i) =>
+      `<button type="button" class="choice" data-do="source" data-n="${i}"><strong>${s.model ? 'Modèle : ' : ''}${esc(s.label)}</strong><small>${describe(s.tasks)} · ${esc(s.tasks.slice(0,3).map(t => t.title).join(', '))}</small></button>`).join('')}</div>`;
+  }
+  if (R.step === 'week') {
+    h = `${head('Répéter la semaine')}<p class="note">Semaine du ${short(R.start)} au ${short(shift(R.start,6))}. Chaque jour reprend le même jour de cette semaine.</p>
+      <div class="stack">${weekOptions(R.start).map(([l,a,b],i) => `<button type="button" class="choice" data-do="week" data-n="${i}"><strong>${l}</strong><small>Du ${short(a)} au ${short(b)}</small></button>`).join('')}</div>
+      <div class="section">${replaceToggle()}</div>`;
+  }
+  if (R.step === 'target') {
+    const first = parse(R.month+'-01'), ws = set.prefs.weekStart;
+    let cells = '';
+    for (let i = 0; i < 7; i++) cells += `<span>${DAYS[(i+ws)%7][0]}</span>`;
+    for (let i = 0; i < (first.getDay()-ws+7)%7; i++) cells += '<i></i>';
+    monthDates(R.month).forEach(k => {
+      const off = k < today() || k === R.from;
+      cells += `<button type="button" data-do="day" data-k="${k}" class="${k === today() ? 'today' : ''} ${active(k).length ? 'has' : ''}" aria-pressed="${R.targets.has(k)}" aria-label="${long(k)}" ${off ? 'disabled' : ''}><b>${parse(k).getDate()}</b><i></i></button>`;
+    });
+    const n = R.targets.size;
+    h = `${head('Sur quels jours ?')}<p class="note">${esc(R.source.label)} · ${describe(R.source.tasks)}</p>
+      <span class="label">Raccourcis</span><div class="chips">${[['week','Cette semaine'],['nextweek','Semaine prochaine'],['month','Ce mois'],['nextmonth','Mois prochain']].map(([v,l]) => `<button type="button" class="chip" data-do="quick" data-v="${v}" aria-pressed="${R.quick === v}">${l}</button>`).join('')}</div>
+      ${R.quick ? `<span class="label">Jours concernés</span><div class="chips">${[1,2,3,4,5,6,0].map(d => `<button type="button" class="chip" data-do="wd" data-v="${d}" aria-pressed="${R.weekdays.has(d)}">${DAYS[d]}</button>`).join('')}</div>` : ''}
+      <div class="period">${iconBtn('mprev','Mois précédent','left')}<h2>${first.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</h2>${iconBtn('mnext','Mois suivant','right')}</div>
+      <div class="cal">${cells}</div>
+      <div class="section">${replaceToggle()}</div>
+      <div class="stack"><button type="button" class="btn solid" data-do="apply" ${n ? '' : 'disabled style="opacity:.4"'}>${n ? `Copier sur ${n} jour${n > 1 ? 's' : ''}` : 'Choisissez au moins un jour'}</button></div>`;
+  }
+  reuse.innerHTML = `<div class="inner">${h}</div>`;
+}
+
+reuse.addEventListener('change', e => { if (e.target.id === 'replace') R.replace = e.target.checked; });
+reuse.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'modelName') { e.preventDefault(); reuse.querySelector('[data-do="savemodel"]').click(); } });
+reuse.addEventListener('click', e => {
+  if (e.target === reuse) return reuse.close();
+  const b = e.target.closest('button'); if (!b) return;
+  const act = b.dataset.act, a = b.dataset.do;
+  if (act === 'close') return reuse.close();
+  if (act === 'mprev' || act === 'mnext') { R.month = addMonths(R.month, act === 'mprev' ? -1 : 1); return drawReuse(); }
+  const done = () => { reuse.close(); render(); };
+  if (a === 'copy') return openTarget({label:fmt(R.from,{weekday:'long',day:'numeric',month:'long'}), tasks:dayPlan(R.from)}, R.from);
+  if (a === 'name') { R.step = 'name'; drawReuse(); return $('#modelName').focus(); }
+  if (a === 'savemodel') {
+    const name = $('#modelName').value.trim(); if (!name) return $('#modelName').focus();
+    set.models.push({id:'m'+uid(), name, tasks:dayPlan(R.from)}); save(); done();
+    return toast('Modèle enregistré. Retrouvez-le dans Planifier.');
+  }
+  if (a === 'source') {
+    const s = sources(R.into)[+b.dataset.n]; if (!s) return;
+    if (!R.into) return openTarget(s, s.k || '');
+    const into = R.into; reuse.close(); applyPlan([[into, s.tasks]], false); return render();
+  }
+  if (a === 'week') {
+    const [,from,to] = weekOptions(R.start)[+b.dataset.n];
+    const pairs = between(from,to).map(k => [k, dayPlan(shift(R.start, (parse(k).getDay()-parse(R.start).getDay()+7)%7))]);
+    reuse.close(); applyPlan(pairs, R.replace); return render();
+  }
+  if (!a) return;
+  if (a === 'quick') { R.quick = b.dataset.v; fillQuick(); R.month = (quickRange(R.quick).find(k => R.targets.has(k)) || today()).slice(0,7); }
+  if (a === 'wd') { const d = +b.dataset.v; R.weekdays.has(d) ? R.weekdays.delete(d) : R.weekdays.add(d); fillQuick(); }
+  if (a === 'day') { const k = b.dataset.k; R.targets.has(k) ? R.targets.delete(k) : R.targets.add(k); R.quick = ''; }
+  if (a === 'apply') {
+    const pairs = [...R.targets].sort().map(k => [k, R.source.tasks]);
+    reuse.close(); applyPlan(pairs, R.replace); return render();
+  }
+  const y = reuse.scrollTop; drawReuse(); reuse.scrollTop = y;
+});
+
 /* ---------- fichiers ---------- */
 function download(name, type, text) {
   const a = document.createElement('a');
@@ -446,7 +673,7 @@ async function restore(file) {
       cur.tasks.push(...v.tasks.filter(t => !ids.has(t.id)));
       cur.note = cur.note || v.note; cur.rating = cur.rating || v.rating;
     });
-    set = cleanSet(d.set);
+    set = cleanSet({models:set.models, ...d.set});
     save(); applyPrefs();
     msg.textContent = 'Sauvegarde restaurée.';
   } catch (e) { msg.textContent = "Ce fichier n'est pas une sauvegarde de La Veille."; }
@@ -459,6 +686,13 @@ view.addEventListener('click', e => {
   const a = b.dataset.act, id = b.dataset.id;
   if (document.activeElement && document.activeElement.id === 'note') document.activeElement.blur();
   if (a !== 'delcat') armedCat = '';
+  if (a !== 'delmodel') armedModel = '';
+  if (a === 'reuse') return openReuse({step:'menu', from:b.dataset.k});
+  if (a === 'fill') return openReuse({step:'source', into:b.dataset.k});
+  if (a === 'bulk') return openReuse({step:'source', into:''});
+  if (a === 'weekrepeat') return openReuse({step:'week', start:weekStartOf(planRef)});
+  if (a === 'usemodel') { const m = set.models.find(x => x.id === id); return m && openTarget({label:m.name, tasks:m.tasks}, ''); }
+  if (a === 'monthrepeat') { repeatMonth(planRef.slice(0,7)); render(); return; }
   if (a === 'actions') return openSheet(id);
   if (a === 'theme') { set.prefs.mode = darkNow() ? 'light' : 'dark'; save(); applyPrefs(); }
   else if (a === 'go') { sel = b.dataset.k; month = sel.slice(0,7); }
@@ -470,6 +704,17 @@ view.addEventListener('click', e => {
   else if (a === 'search-open') { searching = true; render(); $('#q').focus(); return; }
   else if (a === 'search-close') { searching = false; query = ''; }
   else if (a === 'range') range = +b.dataset.n;
+  else if (a === 'pmode') planMode = b.dataset.v;
+  else if (a === 'pprev' || a === 'pnext') {
+    const n = a === 'pprev' ? -1 : 1;
+    planRef = planMode === 'week' ? shift(planRef, 7*n) : addMonths(planRef.slice(0,7), n)+'-01';
+  }
+  else if (a === 'popen') { sel = b.dataset.k; month = sel.slice(0,7); tab = 'day'; scrollTo(0,0); }
+  else if (a === 'pweek') { planRef = b.dataset.k; planMode = 'week'; scrollTo(0,0); }
+  else if (a === 'delmodel') {
+    if (armedModel !== id) armedModel = id;
+    else { set.models = set.models.filter(m => m.id !== id); armedModel = ''; save(); }
+  }
   else if (a === 'page') { page = b.dataset.p; scrollTo(0,0); }
   else if (a === 'back') page = '';
   else if (a === 'done') { const t = editDay(sel).tasks.find(x => x.id === id); if (t) { toggleDone(t); save(); } }
@@ -513,17 +758,18 @@ view.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id ===
 $('#fab').addEventListener('click', () => openEditor());
 $('#nav').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  tab = b.dataset.tab; page = ''; searching = false; query = ''; armedCat = '';
+  tab = b.dataset.tab; page = ''; searching = false; query = ''; armedCat = ''; armedModel = '';
+  if (tab === 'plan') planRef = sel;
   if (tab === 'cal') month = sel.slice(0,7);
   render(); scrollTo(0,0);
 });
 
 /* ---------- démarrage ---------- */
 load();
-sel = openingDate(); month = sel.slice(0,7);
+sel = openingDate(); month = sel.slice(0,7); planRef = sel;
 applyPrefs(); render();
 
-const busy = () => editor.open || sheet.open || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+const busy = () => editor.open || sheet.open || reuse.open || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
 setInterval(() => {
   document.querySelectorAll('[data-live]').forEach(el => {
     const t = getDay(sel).tasks.find(x => x.id === el.dataset.live);

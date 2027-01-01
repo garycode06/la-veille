@@ -30,11 +30,14 @@ try {
 <nav id="nav" aria-label="Sections">
   <button type="button" data-tab="day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></svg>Journée</button>
   <button type="button" data-tab="cal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>Calendrier</button>
+  <button type="button" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5V5a1 1 0 0 0-1-1H6a2 2 0 0 0-2 2v8a1 1 0 0 0 1 1h.5"/></svg>Planifier</button>
   <button type="button" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-10"/></svg>Bilan</button>
   <button type="button" data-tab="set"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></svg>Réglages</button>
 </nav>
 <dialog id="editor" aria-labelledby="edDate"></dialog>
 <dialog id="sheet"></dialog>
+<dialog id="reuse"></dialog>
+<div class="toast" id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="undo">Annuler</button></div>
 <noscript><p style="padding:24px">La Veille a besoin de JavaScript pour fonctionner.</p></noscript>
 <script src="app.js"></script>
 </body>
